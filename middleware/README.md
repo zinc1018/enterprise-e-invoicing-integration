@@ -9,6 +9,7 @@ The worker processes a finite batch. An operator or scheduler starts each run. N
 | Mapping | [Extraction](extraction.py) and [canonical model](canonical.py) | Translate XML into a typed header, lines, adjustments and VAT breakdown |
 | Financial controls | [Reconciliation](reconciliation.py) | Recalculate line values, taxable bases, VAT and gross totals |
 | Purchase controls | [Validation](validation.py) and [reference adapter](adapters/reference.py) | Resolve suppliers, compare order and receipt evidence, and block incomplete results |
+| Country routing | [Profiles](profiles.py) | Store the buyer profile revision, hold previews and check the route again before dispatch |
 | Workflow | [Orchestration](orchestration.py) | Decide whether to hold a document or enqueue its ERP projection |
 | Delivery | [ERP adapter](adapters/erp.py) and [exceptions](exceptions.py) | Map the target payload and distinguish lost acknowledgements from conflicting receiver content |
 | Storage | [Persistence](persistence.py) and [schema](../database/schema/control.sql) | Commit the decision, supporting evidence and event history together |
@@ -40,4 +41,4 @@ docker compose run --rm --no-deps middleware dispatch
 docker compose down
 ```
 
-The initial middleware job should exit with code 0. Review stays running at [localhost](http://127.0.0.1:8090). Reimporting the seed records ten replay events. The named volume persists across restarts. The dashboard image has no middleware package and its data mount is read-only.
+The initial middleware job should exit with code 0. Review stays running at [localhost](http://127.0.0.1:8090). Reimporting the seed records 13 replay events. The named volume persists across restarts. The dashboard image has no middleware package and its data mount is read-only.

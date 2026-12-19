@@ -2,13 +2,13 @@
 
 ## Operating model
 
-The French entity receives structured documents. Local AP resolves missing evidence, supplier mappings and receipt discrepancies. Group finance consumes a consistent record for each transfer. Headquarters location does not change the invoice currency. This example neither converts amounts nor infers tax treatment from geography.
+Each operating entity receives structured documents. The [buyer profile](profiles.md) controls eligibility for mock delivery. Local AP resolves missing evidence, supplier mappings and receipt discrepancies. Group finance consumes a consistent record for each transfer. Headquarters location does not change the invoice currency. This example neither converts amounts nor infers tax treatment from geography.
 
 ## Control map
 
 | Business concern | Implementation and evidence | Boundary |
 |---|---|---|
-| Document release | [Manifest adapter](../middleware/adapters/documents.py) checks source ID, version, release flag and attachment count. | A fixture represents the document service. No live credentials or endpoints. |
+| Document release | [Manifest adapter](../middleware/adapters/documents.py) checks buyer country, source ID, version, release flag and attachment count. | A fixture represents the document service. No live credentials or endpoints. |
 | Source integrity | Receipt and original bytes commit together. SHA-256 fingerprints distinguish exact retries from changed content. | The workbench exposes hashes, never the source bytes. |
 | Structured extraction | [XML adapter](../middleware/extraction.py) stores a canonical header with repeating lines, adjustment records and VAT groups. | Selected UBL vocabulary only. Unsupported document shapes require a separate mapping. |
 | Supplier identity | A synthetic local identifier resolves to a group vendor code. | An unmapped supplier stays held. No live registry lookup. |
@@ -17,11 +17,11 @@ The French entity receives structured documents. Local AP resolves missing evide
 | Business duplicate | Supplier, document type, number and issue date form a second identity across source versions and systems. | A changed amount on the same business key still needs review. |
 | ERP handoff | An eligible record and its [target projection](../middleware/adapters/erp.py) enter the database in one transaction. | The mock receiver commits separately. It supplies an acknowledgement identifier only. |
 | Workbench | [Browser](../workbench/index.html) switches English/French labels without changing the selected source. | No manual approval or posting operation. |
-| Corporate reporting | [T-SQL projection](../database/stored_procedures/review.sql) reads an API snapshot, returns header and line sets and groups acknowledgements by currency. | Optional design example. The runnable store is SQLite. |
+| Corporate reporting | [T-SQL projection](../database/stored_procedures/review.sql) reads an API snapshot, returns header and line sets and groups acknowledgements by buyer country and currency. | Optional design example. The runnable store is SQLite. |
 
 ## Storage and recovery
 
-The stable source reference combines the document ID and version. The receipt digest includes the release flag and ordered file hashes. Unchanged input records a replay. Changed input records a source conflict and suspends any pending transfer. A prior acknowledgement is retained. The conflicting bytes are not substituted for the original. A release change requires a new version. Review holds are terminal in this exercise.
+The stable source reference combines the document ID and version. The receipt digest includes the buyer country, release flag and ordered file hashes. Unchanged input records a replay. Changed input records a source conflict and suspends any pending transfer. A prior acknowledgement is retained. The conflicting bytes are not substituted for the original. A release change requires a new version. Review holds are terminal in this exercise.
 
 The file adapter accepts one to 100 envelopes. Each can name up to four local XML files of at most 64 KiB each. Invalid manifest data and unreadable files stop the command. Earlier envelopes stay committed. Unsupported XML becomes a hold. SQLite serializes writes. A concurrent receiver commit cannot be undone by changing the local status. Investigate acknowledgement gaps against the receiver before a manual correction.
 
@@ -54,11 +54,11 @@ python3 -m middleware --db data/drill.sqlite import samples/intake.json
 python3 -m workbench --db data/drill.sqlite --port 8091
 ```
 
-Both successful dispatch commands report two receiver records. All ten documents report Replay. Inspect [the drill](http://127.0.0.1:8091) for the lost acknowledgement and subsequent receipt on AP-101. The mock receiver accepts a repeated key only when the payload matches. A real ERP would need an equivalent contract or a reconciliation lookup.
+Both successful dispatch commands report two receiver records. All 13 documents report Replay. Inspect [the drill](http://127.0.0.1:8091) for the lost acknowledgement and subsequent receipt on AP-101. The mock receiver accepts a repeated key only when the payload matches. A real ERP would need an equivalent contract or a reconciliation lookup.
 
 ## SQL Server reporting contract
 
-Deploy the optional procedure in a disposable SQL Server database with OPENJSON support. Bind the JSON returned by GET /api/invoices as the single Unicode parameter. On a clean seed, expect ten header rows, ten line rows including the duplicate candidate, and separate acknowledged amounts of EUR 214.50 and CAD 120.00. The raw queue is a document log, so summing its gross column would double count some invoices.
+Deploy the optional procedure in a disposable SQL Server database with OPENJSON support. Bind the JSON returned by GET /api/invoices as the single Unicode parameter. On a clean seed, expect 13 header rows, 13 line rows including the duplicate candidate, and separate acknowledged amounts of EUR 214.50 and CAD 120.00. The raw queue is a document log, so summing its gross column would double count some invoices.
 
 ## Deployment limits
 
