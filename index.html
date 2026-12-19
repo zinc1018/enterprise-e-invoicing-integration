@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice controls · Ledger lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f1;color:#182f33;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header{background:#123739;color:white}header div,main{max-width:1180px;padding:20px 4%;margin:auto}
+header div,nav,.pair{display:flex;align-items:center;justify-content:space-between;gap:8px}header b{letter-spacing:2px;font-size:13px;color:#a8e7c7}
+h1{font:normal 40px Georgia;margin:20px 0 6px}p,small,dt,footer{color:#53696a}p{margin:0 0 22px}
+section,article,aside{background:white;border:1px solid #dce3db;border-radius:12px;padding:20px;min-width:0}
+section{display:grid;grid-template-columns:repeat(3,1fr);margin:18px 0;gap:12px}
+strong{display:block;font-size:clamp(18px,2.2vw,29px)}section div:nth-child(2) strong{color:#964619}
+.grid{display:grid;grid-template-columns:1.55fr 1fr;gap:18px;align-items:start}
+button,select{cursor:pointer;background:white;border:1px solid #c1d3cb;border-radius:7px;color:inherit;padding:8px 12px;font:inherit}
+button:hover,select:hover{border-color:teal}article button{width:100%;display:grid;grid-template-columns:1fr 1.1fr 1fr;align-items:center;gap:5px;text-align:left;border:0;border-top:1px solid #e8ede8;border-radius:0;padding:16px 8px}
+article button[aria-pressed=true]{background:#e8f4ee;box-shadow:inset 3px 0 #147462}article small{display:block}
+em{font:600 12px system-ui;background:#ddf4e9;color:#115a48;border-radius:15px;padding:5px 10px;justify-self:end}
+em.Review{background:#ffead6;color:#944111}em.Queued{background:#e0eafb;color:#204276}
+h2{font-size:20px;margin:6px 0}nav{margin-bottom:16px;flex-wrap:wrap}
+.pair{padding:7px 0;border-bottom:1px solid #edf1ec}dd{margin:0}aside p{background:#fcf1e4;padding:12px;border-radius:6px;color:#73370e;margin:12px 0}
+footer{padding:20px 0;font-size:13px}#events{font-size:13px}#events div{margin-top:7px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}section{grid-template-columns:1fr;padding:12px}section div{display:flex;align-items:center;justify-content:space-between}article,aside{padding:12px}article button{font-size:13px}h1{font-size:33px}}
+</style>
+<header><div><b>LEDGER LAB</b> Synthetic data · EUR</div></header>
+<main><nav><h1>Invoice controls</h1><button id="refresh">Refresh</button></nav>
+<p>Check billed quantities, receipt records and totals before mock ERP delivery.</p>
+<div role="status" id="status"></div>
+<section id="metrics"></section>
+<div class="grid"><article><nav><h2>Invoice queue</h2><select aria-label="Status filter"><option>All</option><option>Review</option><option>Delivered</option><option>Queued</option></select></nav><div id="rows"></div></article>
+<aside aria-label="Invoice detail"></aside></div>
+<footer>Read-only demonstration. Delivery records a message in a local mock inbox. No payment or accounting entry is created.</footer></main>
+<script>
+const $=s=>document.querySelector(s), money=n=>new Intl.NumberFormat('en-IE',{style:'currency',currency:'EUR'}).format(n/100);
+function add(parent,tag,text='',cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;parent.append(e);return e}
+let data=[],selected;
+function show(){
+ const rows=$('#rows'), detail=$('aside'); rows.replaceChildren();detail.replaceChildren();
+ const view=data.filter(i=>$('select').value==='All'||i.state===$('select').value);
+ if(!view.includes(selected))selected=view[0];
+ for(const i of view){
+  const btn=add(rows,'button');btn.setAttribute('aria-pressed',String(i===selected));
+  add(add(btn,'b',i.number),'small',i.supplier);add(btn,'span',money(i.gross));add(btn,'em',i.state,i.state);
+  btn.onclick=()=>{selected=i;show();$('button[aria-pressed=true]').focus({preventScroll:true});if(innerWidth<=820)detail.scrollIntoView()};
+ }
+ const i=selected;if(!i){rows.textContent='No invoices in this view.';return}
+ add(detail,'small',i.supplier+'  /  '+i.po);add(detail,'h2',i.number);
+ for(const reason of i.reasons)add(detail,'p',reason);
+ const dl=add(detail,'dl');
+ function pair(k,v){const d=add(dl,'div','','pair');add(d,'dt',k);add(d,'dd',v)}
+ if(i.order){pair('Ordered / received',i.order[1]+' / '+i.order[2]);pair('PO unit price',money(i.order[3]))}
+ pair('Billed quantity',i.qty);pair('Billed unit price',money(i.unit));pair('Net',money(i.net));pair('Tax supplied',money(i.tax));pair('Declared gross',money(i.gross));pair('Gross difference',money(i.gross-i.net-i.tax));
+ add(detail,'b','Event history · UTC');const log=add(detail,'div');log.id='events';
+ for(const e of i.events)add(log,'div',e.recorded+' · '+e.action);
+}
+async function load(){
+ const metrics=$('#metrics');$('select').disabled=$('#refresh').disabled=true;
+ try{
+  const r=await fetch('/api/invoices',{signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();
+  const next=await r.json();selected=next.find(i=>i.number===selected?.number&&i.supplier===selected?.supplier);
+  data=next;metrics.replaceChildren();
+  for(const name of ['All','Review','Delivered']){
+    const group=data.filter(i=>name==='All'||i.state===name);
+    add(add(metrics,'div',name+' · '+group.length),'strong',money(group.reduce((sum,i)=>sum+i.gross,0)));
+  }
+  show();$('select').disabled=false;$('#status').textContent='';
+ }catch{for(const s of ['#metrics','#rows','aside'])$(s).replaceChildren();$('#status').textContent='Records unavailable. Retry with Refresh.'}
+ finally{$('#refresh').disabled=false}
+}
+$('select').onchange=show;$('#refresh').onclick=load;load();
+</script></html>

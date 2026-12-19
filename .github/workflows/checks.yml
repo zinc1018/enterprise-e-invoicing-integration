@@ -1,0 +1,20 @@
+name: Invoice controls
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -v
+      - run: docker compose up --build --wait --wait-timeout 90
+      - name: Check the dashboard and seeded records
+        run: |
+          curl -fsS http://127.0.0.1:8090/ | grep 'Invoice controls'
+          curl -fsS http://127.0.0.1:8090/api/invoices | python3 -c 'import json,sys; rows=json.load(sys.stdin); assert len(rows)==5 and sum(r["state"]=="Delivered" for r in rows)==2'
+      - if: always()
+        run: docker compose down
