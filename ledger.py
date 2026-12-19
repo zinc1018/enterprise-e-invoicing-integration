@@ -1,16 +1,18 @@
-"""SQLite staging, three-way controls and a replayable mock delivery queue."""
+"""Receipt, original bytes, canonical records and delivery have distinct keys."""
 from contextlib import contextmanager
-from dataclasses import asdict
+import hashlib
 import json
 import sqlite3
 
-# Supplier, ordered units, received units, PO unit price in euro cents.
+from invoice import parse, reconcile
+
+SUPPLIERS = {"FR-A": "V001", "FR-B": "V002"}
+# Order, receipt and price per invoice line. No currency conversion.
 ORDERS = {
-    "PO-21": ("DEMO-A", 10, 10, 12500),
-    "PO-22": ("DEMO-B", 8, 6, 42500),
-    "PO-23": ("DEMO-C", 4, 4, 20000),
-    "PO-24": ("DEMO-A", 5, 5, 17000),
-    "PO-25": ("DEMO-B", 2, 2, 9900),
+    "7201": ("V001", "EUR", {"1": (2, 2, 5000), "2": (1, 1, 8000)}),
+    "7202": ("V002", "EUR", {"1": (5, 3, 1000)}),
+    "7203": ("V001", "EUR", {"1": (1, 1, 10000)}),
+    "7204": ("V001", "CAD", {"1": (1, 1, 10000)}),
 }
 
 
@@ -18,18 +20,22 @@ def connect(path):
     db = sqlite3.connect(path, isolation_level=None, timeout=5)
     db.row_factory = sqlite3.Row
     db.executescript("""
-        PRAGMA foreign_keys=ON;
-        CREATE TABLE IF NOT EXISTS invoices(
-            ref TEXT PRIMARY KEY, po TEXT NOT NULL, payload TEXT NOT NULL,
-            snapshot TEXT NOT NULL, reasons TEXT NOT NULL,
-            state TEXT NOT NULL CHECK(state IN ('Review','Queued','Delivered')));
-        CREATE UNIQUE INDEX IF NOT EXISTS matched_order ON invoices(po)
-            WHERE state IN ('Queued','Delivered');
-        CREATE TABLE IF NOT EXISTS events(
-            id INTEGER PRIMARY KEY, ref TEXT REFERENCES invoices,
-            action TEXT NOT NULL, recorded TEXT DEFAULT CURRENT_TIMESTAMP);
-        CREATE TABLE IF NOT EXISTS mock_inbox(
-            ref TEXT PRIMARY KEY REFERENCES invoices, payload TEXT NOT NULL);
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS receipt(
+      ref TEXT PRIMARY KEY, digest TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS artifact(
+      ref TEXT REFERENCES receipt, seq INTEGER, sha TEXT, original BLOB, PRIMARY KEY(ref,seq));
+    CREATE TABLE IF NOT EXISTS canonical(
+      ref TEXT PRIMARY KEY REFERENCES receipt, business_key TEXT, document TEXT, checks TEXT,
+      vendor TEXT, matching TEXT);
+    CREATE INDEX IF NOT EXISTS business_lookup ON canonical(business_key);
+    CREATE TABLE IF NOT EXISTS outbox(
+      ref TEXT PRIMARY KEY REFERENCES receipt, business_key TEXT UNIQUE, po TEXT UNIQUE, message TEXT);
+    CREATE TABLE IF NOT EXISTS receiver(
+      business_key TEXT PRIMARY KEY, message TEXT, acknowledgement TEXT UNIQUE);
+    CREATE TABLE IF NOT EXISTS timeline(
+      id INTEGER PRIMARY KEY, ref TEXT REFERENCES receipt, action TEXT, fingerprint TEXT,
+      recorded TEXT DEFAULT CURRENT_TIMESTAMP);
     """)
     return db
 
@@ -45,67 +51,102 @@ def write(db):
         raise
 
 
-def check(inv, order):
-    issues = []
-    if inv.qty * inv.unit != inv.net:
-        issues.append("Line amount differs from net")
-    if inv.net + inv.tax != inv.gross:
-        issues.append("Net plus tax differs from gross")
-    if not inv.unit or not inv.gross:
-        issues.append("Zero price or gross")
-    if not order:
-        return issues + ["Unknown order"]
-    supplier, ordered, received, unit = order
-    if supplier != inv.supplier:
-        return issues + ["Supplier differs from PO"]
-    if ordered != inv.qty:
-        issues.append("Order quantity mismatch")
-    if received != inv.qty:
-        issues.append("Receipt shortage" if received < inv.qty else "Receipt exceeds invoice")
-    if unit != inv.unit:
-        issues.append("Unit price mismatch")
-    return issues
+def event(db, ref, action, fingerprint=None):
+    db.execute("INSERT INTO timeline(ref,action,fingerprint) VALUES(?,?,?)",
+               (ref, action, fingerprint))
 
 
-def event(db, ref, action):
-    db.execute("INSERT INTO events(ref,action) VALUES (?,?)", (ref, action))
+def match(doc, vendor):
+    if doc["kind"] == "CreditNote":
+        return "Credit review"
+    if not doc["po"]:
+        return "Non-PO review"
+    order = ORDERS.get(doc["po"])
+    if not order or order[:2] != (vendor, doc["currency"]):
+        return "Order or supplier mismatch"
+    expected = order[2]
+    if set(expected) != {x["id"] for x in doc["lines"]}:
+        return "Line set mismatch"
+    for line in doc["lines"]:
+        units, received, price = expected[line["id"]]
+        if (units, price) != (line["qty"], line["unit"]):
+            return "PO variance"
+        if received != line["qty"]:
+            return "Receipt variance"
+    return "Matched"
 
 
-def stage(db, inv):
-    ref = f"{inv.supplier}/{inv.number}"
-    payload = json.dumps(asdict(inv), sort_keys=True)
+def stage(db, ref, files, eligible=True):
+    hashes = [hashlib.sha256(raw).hexdigest() for raw in files]
+    fingerprint = hashlib.sha256("".join(hashes).encode()).hexdigest()
     with write(db):
-        old = db.execute("SELECT payload FROM invoices WHERE ref=?", (ref,)).fetchone()
-        if old:
-            outcome = "Replay" if old[0] == payload else "Conflict"
-        else:
-            order = ORDERS.get(inv.po)
-            reasons = check(inv, order)
-            if db.execute("SELECT 1 FROM invoices WHERE po=? AND state!='Review'",
-                          (inv.po,)).fetchone():
-                reasons.append("Order already allocated")
-            outcome = "Review" if reasons else "Queued"
-            db.execute("INSERT INTO invoices VALUES(?,?,?,?,?,?)",
-                       (ref, inv.po, payload, json.dumps(order), json.dumps(reasons), outcome))
-        event(db, ref, outcome)
-        return outcome
+        prior = db.execute("SELECT digest FROM receipt WHERE ref=?", (ref,)).fetchone()
+        if prior:
+            action = "Replay" if prior[0] == fingerprint else "Source conflict"
+            event(db, ref, action, fingerprint)
+            return action
+        db.execute("INSERT INTO receipt VALUES(?,?,?,?)", (ref, fingerprint, "Received", ""))
+        event(db, ref, "Received", fingerprint)
+        for i, raw in enumerate(files):
+            db.execute("INSERT INTO artifact VALUES(?,?,?,?)", (ref, i, hashes[i], raw))
+
+        def finish(state, reason):
+            db.execute("UPDATE receipt SET state=?,reason=? WHERE ref=?", (state, reason, ref))
+            event(db, ref, reason)
+            return state
+
+        if not eligible:
+            return finish("Held", "Source not released")
+        if len(files) != 1:
+            return finish("Held", "Ambiguous XML" if files else "Missing XML")
+        try:
+            doc = parse(files[0])
+        except ValueError:
+            return finish("Held", "Invalid XML profile")
+        key = "/".join(doc[k] for k in ("supplier", "kind", "number", "issued"))
+        prior = db.execute("SELECT 1 FROM canonical WHERE business_key=?", (key,)).fetchone()
+        vendor = SUPPLIERS.get(doc["supplier"])
+        checks = reconcile(doc)
+        result = match(doc, vendor)
+        db.execute("INSERT INTO canonical VALUES(?,?,?,?,?,?)",
+                   (ref, key, json.dumps(doc), json.dumps(checks), vendor, result))
+        event(db, ref, "Extracted")
+        if prior:
+            return finish("Held", "Possible duplicate")
+        if not vendor:
+            return finish("Held", "Unmapped supplier")
+        if "FAIL" in checks.values():
+            return finish("Held", "Financial variance")
+        if "MISSING" in checks.values():
+            return finish("Held", "Incomplete evidence")
+        if result != "Matched":
+            return finish("Held", result)
+        if db.execute("SELECT 1 FROM outbox WHERE po=?", (doc["po"],)).fetchone():
+            return finish("Held", "PO already allocated")
+        message = dict(key=key, vendor=vendor, reference=doc["number"], order=doc["po"],
+                       date=doc["issued"], currency=doc["currency"], amountMinor=doc["gross"],
+                       netMinor=doc["net"], vatMinor=doc["tax"], lines=doc["lines"],
+                       adjustments=doc["adjustments"], vatGroups=doc["taxes"])
+        db.execute("INSERT INTO outbox VALUES(?,?,?,?)", (ref, key, doc["po"], json.dumps(message)))
+        return finish("Ready", "Handoff prepared")
 
 
 def dispatch(db, lose_ack=False):
-    """Simulate a committed receiver write followed by a lost acknowledgement."""
-    pending = db.execute("SELECT * FROM invoices WHERE state='Queued' ORDER BY ref").fetchall()
-    for row in pending:
-        ref = row["ref"]
+    for row in db.execute("""SELECT o.* FROM outbox o JOIN receipt r USING(ref)
+                              WHERE state='Ready' ORDER BY ref""").fetchall():
+        ref, key = row["ref"], row["business_key"]
         with write(db):
-            db.execute("INSERT INTO mock_inbox VALUES(?,?) ON CONFLICT(ref) DO NOTHING",
-                       (ref, row["payload"]))
-            if db.execute("SELECT payload FROM mock_inbox WHERE ref=?", (ref,)).fetchone()[0] != row["payload"]:
-                raise ValueError("Receiver key conflict")
+            ack = "ACK-" + ref
+            db.execute("INSERT INTO receiver VALUES(?,?,?) ON CONFLICT(business_key) DO NOTHING",
+                       (key, row["message"], ack))
+            existing = db.execute("SELECT * FROM receiver WHERE business_key=?", (key,)).fetchone()
+            if existing["message"] != row["message"]:
+                raise ValueError("Receiver conflict")
         if lose_ack:
             with write(db):
                 event(db, ref, "Acknowledgement lost")
             raise TimeoutError("Retry dispatch to recover")
         with write(db):
-            if db.execute("UPDATE invoices SET state='Delivered' WHERE ref=? AND state='Queued'",
-                          (ref,)).rowcount:
-                event(db, ref, "Delivered")
+            if db.execute("""UPDATE receipt SET state='Acknowledged',reason=?
+                             WHERE ref=? AND state='Ready'""", (existing["acknowledgement"], ref)).rowcount:
+                event(db, ref, existing["acknowledgement"])

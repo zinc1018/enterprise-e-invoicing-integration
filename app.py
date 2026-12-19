@@ -8,19 +8,25 @@ import sqlite3
 import sys
 from urllib.parse import urlsplit
 
-from invoice import read_document
-from ledger import connect, dispatch, stage
+from adapter import receive
+from ledger import connect, dispatch
 
 BASE = Path(__file__).resolve().parent
 
 
 def report(db):
     rows = []
-    for r in db.execute("SELECT * FROM invoices ORDER BY state='Review' DESC, ref"):
+    for r in db.execute("""SELECT * FROM receipt LEFT JOIN canonical USING(ref)
+                           ORDER BY ref"""):
+        ref = r["ref"]
         events = [dict(e) for e in db.execute(
-            "SELECT action, recorded FROM events WHERE ref=? ORDER BY id", (r["ref"],))]
-        rows.append(dict(json.loads(r["payload"]), order=json.loads(r["snapshot"]),
-                         reasons=json.loads(r["reasons"]), state=r["state"], events=events))
+            "SELECT action, recorded FROM timeline WHERE ref=? ORDER BY id", (ref,))]
+        artifacts = [a[0] for a in db.execute(
+            "SELECT sha FROM artifact WHERE ref=? ORDER BY seq", (ref,))]
+        rows.append(dict(ref=ref, state=r["state"], reason=r["reason"],
+                         doc=json.loads(r["document"] or "null"),
+                         checks=json.loads(r["checks"] or "{}"), vendor=r["vendor"],
+                         matching=r["matching"], artifacts=artifacts, events=events))
     return rows
 
 
@@ -37,8 +43,8 @@ def handler(path):
                     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
                         db.row_factory = sqlite3.Row
                         db.execute("BEGIN")
-                        db.execute("SELECT ref FROM invoices LIMIT 1")
-                        db.execute("SELECT action FROM events LIMIT 1")
+                        db.execute("SELECT ref FROM receipt LIMIT 1")
+                        db.execute("SELECT action FROM timeline LIMIT 1")
                         body = json.dumps(report(db) if route == "/api/invoices" else {"status":"ok"}).encode()
                 except sqlite3.Error:
                     status, body = 503, b'{"status":"unavailable"}'
@@ -57,9 +63,9 @@ def handler(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--db", type=Path, default=Path("data/demo.sqlite"))
+    parser.add_argument("--db", type=Path, default=Path("data/control-v2.sqlite"))
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("import").add_argument("files", nargs="+", type=Path)
+    commands.add_parser("import").add_argument("manifest", type=Path)
     commands.add_parser("dispatch").add_argument("--lose-ack", action="store_true")
     web = commands.add_parser("serve")
     web.add_argument("--bind", default="127.0.0.1")
@@ -69,18 +75,16 @@ def main():
     args.db.parent.mkdir(exist_ok=True, parents=True)
     with closing(connect(args.db)) as db:
         if args.action == "import":
-            docs = [read_document(p) for p in args.files]
-            results = [stage(db, doc) for doc in docs]
-            for doc, outcome in zip(docs, results):
-                print(doc.number, outcome)
-            return 2 if "Conflict" in results else 0
+            outcomes = receive(db, args.manifest)
+            for ref, outcome in outcomes:
+                print(ref, outcome)
+            return 2 if any(o == "Source conflict" for _, o in outcomes) else 0
         if args.action == "dispatch":
             dispatch(db, args.lose_ack)
-            print("Mock ERP inbox:", db.execute("SELECT count(*) FROM mock_inbox").fetchone()[0])
+            print("Mock ERP inbox:", db.execute("SELECT count(*) FROM receiver").fetchone()[0])
             return 0
-        if args.seed and not db.execute("SELECT 1 FROM invoices LIMIT 1").fetchone():
-            for path in sorted((BASE / "samples").glob("*.xml")):
-                stage(db, read_document(path))
+        if args.seed and not db.execute("SELECT 1 FROM receipt LIMIT 1").fetchone():
+            receive(db, BASE / "samples/intake.json")
             dispatch(db)
     with ThreadingHTTPServer((args.bind, args.port), handler(args.db)) as server:
         server.serve_forever()

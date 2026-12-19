@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -10,11 +9,12 @@ from urllib.request import urlopen
 from urllib.error import HTTPError
 
 from app import BASE, ThreadingHTTPServer, handler, report
-from invoice import parse
-from ledger import check, connect, dispatch, stage
+from invoice import parse, reconcile
+from adapter import receive
+from ledger import connect, dispatch, stage
 
-RAW = (BASE / "samples/INV-21.xml").read_bytes()
-DOC = parse(RAW)
+SAMPLES = BASE / "samples"
+RAW = (SAMPLES / "AP-101.xml").read_bytes()
 
 
 class Lab(unittest.TestCase):
@@ -25,72 +25,103 @@ class Lab(unittest.TestCase):
         self.db = connect(self.path)
         self.addCleanup(self.db.close)
 
+    def test_seed(self):
+        receive(self.db, SAMPLES/"intake.json")
+        rows = report(self.db)
+        self.assertEqual(len(rows), 10)
+        self.assertEqual([x["reason"] for x in rows], [
+            "Handoff prepared", "Receipt variance", "Financial variance", "Handoff prepared",
+            "Unmapped supplier", "Incomplete evidence", "Incomplete evidence", "Non-PO review",
+            "Ambiguous XML", "Possible duplicate"])
+        self.assertEqual(set(rows[1]["checks"].values()), {"PASS"})
+        self.assertEqual(rows[2]["checks"]["Gross"], "FAIL")
+        self.assertEqual(rows[5]["checks"]["Lines"], "MISSING")
+        self.assertEqual(rows[6]["checks"]["VAT"], "MISSING")
+        self.assertEqual(len(rows[8]["artifacts"]), 2)
+        dispatch(self.db)
+        self.assertEqual(sum(r["state"] == "Acknowledged" for r in report(self.db)), 2)
+        self.assertEqual({json.loads(r[0])["currency"] for r in
+                          self.db.execute("SELECT message FROM receiver")}, {"EUR","CAD"})
+
+    def test_tax_groups(self):
+        doc = parse(RAW)
+        self.assertEqual([doc[k] for k in ("net","tax","gross")], [18500,2950,21450])
+        self.assertEqual([x["base"] for x in doc["taxes"]], [11000,7500])
+        doc["taxes"][0]["amount"] += 1
+        doc["taxes"][1]["amount"] -= 1
+        self.assertEqual(reconcile(doc)["VAT"], "FAIL")
+
+    def test_adjustment_and_line(self):
+        doc = parse(RAW)
+        doc["adjustments"].clear()
+        self.assertEqual(reconcile(doc)["Net"], "FAIL")
+        doc["lines"][0]["qty"] += 1
+        self.assertEqual(reconcile(doc)["Lines"], "FAIL")
+
     def test_bad_xml(self):
         for raw in [RAW[:100], RAW*100, b"<!DOCTYPE Invoice>"+RAW,
-                    RAW.replace(b"EUR", b"USD"), RAW.replace(b"125<", b"125.001<"),
-                    RAW.replace(b"<cbc:ID>", b"<cbc:ID>X</cbc:ID><cbc:ID>", 1),
-                    RAW.replace(b"</Invoice>", b"<Unknown/></Invoice>")]:
-            with self.subTest(raw=raw[:12]), self.assertRaises(ValueError):
+                    RAW.replace(b'currencyID="EUR"', b'currencyID="USD"', 1),
+                    RAW.replace(b"50.00<", b"50.001<"),
+                    RAW.replace(b"<cbc:ID>", b"<cbc:ID>X</cbc:ID><cbc:ID>", 1)]:
+            with self.assertRaises(ValueError):
                 parse(raw)
+        self.assertEqual(stage(self.db,"bad",[b"invalid"]), "Held")
 
-    def test_seed(self):
-        for p in (BASE / "samples").glob("*.xml"):
-            stage(self.db, parse(p.read_bytes()))
-        dispatch(self.db)
-        rows = report(self.db)
-        self.assertEqual(len(rows), 5)
-        self.assertEqual(sum(r["gross"] for r in rows), 782161)
-        self.assertEqual(sum(r["gross"] for r in rows if r["state"] == "Review"), 608401)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM mock_inbox").fetchone()[0], 2)
-        self.assertEqual({r["number"]:r["reasons"] for r in rows if r["reasons"]},
-                         {"INV-22":["Receipt shortage"], "INV-23":["Unit price mismatch"],
-                          "INV-24":["Net plus tax differs from gross"]})
-
-    def test_reference_checks(self):
-        self.assertIn("Unknown order", check(DOC, None))
-        self.assertIn("Supplier differs from PO", check(DOC, ("OTHER",10,10,12500)))
-        self.assertIn("Line amount differs from net", check(replace(DOC,net=0), None))
+    def test_manifest_boundary(self):
+        fixture = json.loads((SAMPLES/"intake.json").read_text())[0]
+        fixture["files"] = ["../outside.xml"]
+        manifest = self.path.with_suffix(".json")
+        manifest.write_text(json.dumps([fixture]))
+        with self.assertRaises(ValueError):
+            receive(self.db, manifest)
 
     def test_replay_conflict(self):
-        self.assertEqual(stage(self.db, DOC), "Queued")
-        self.assertEqual(stage(self.db, DOC), "Replay")
-        self.assertEqual(stage(self.db, replace(DOC,gross=1)), "Conflict")
-        self.assertEqual(report(self.db)[0]["gross"], 150000)
-        self.assertEqual(len(report(self.db)[0]["events"]), 3)
+        self.assertEqual(stage(self.db, "X", [RAW]), "Ready")
+        self.assertEqual(stage(self.db, "X", [RAW]), "Replay")
+        self.assertEqual(stage(self.db, "X", [RAW+b" "]), "Source conflict")
+        self.assertEqual(self.db.execute("SELECT original FROM artifact").fetchone()[0], RAW)
+        self.assertEqual(stage(self.db, "Y", [RAW]), "Held")
+
+    def test_release(self):
+        self.assertEqual(stage(self.db,"a",[RAW],False), "Held")
+        self.assertEqual(stage(self.db,"b",[]), "Held")
+        self.assertFalse(self.db.execute("SELECT * FROM outbox").fetchall())
 
     def test_concurrent_replays(self):
         def run(_):
             with closing(connect(self.path)) as db:
-                return stage(db, DOC)
+                return stage(db, "X", [RAW])
         with ThreadPoolExecutor(4) as pool:
-            self.assertCountEqual(pool.map(run, range(4)), ["Queued"]+["Replay"]*3)
+            self.assertCountEqual(pool.map(run, range(4)), ["Ready"]+["Replay"]*3)
 
     def test_po_reuse(self):
-        stage(self.db, DOC)
-        self.assertEqual(stage(self.db, replace(DOC,number="INV-99")), "Review")
-        self.assertEqual(report(self.db)[0]["reasons"], ["Order already allocated"])
+        stage(self.db, "X", [RAW])
+        self.assertEqual(stage(self.db, "Y", [RAW.replace(b"AP-101",b"AP-199")]), "Held")
+        self.assertEqual(report(self.db)[1]["reason"], "PO already allocated")
 
     def test_lost_ack_and_restart(self):
-        stage(self.db, DOC)
+        stage(self.db, "X", [RAW])
         with self.assertRaises(TimeoutError):
             dispatch(self.db, True)
-        self.assertEqual(report(self.db)[0]["state"], "Queued")
+        self.assertEqual(report(self.db)[0]["state"], "Ready")
         self.db.close()
         with closing(connect(self.path)) as db:
             dispatch(db)
             dispatch(db)
-            self.assertEqual(db.execute("SELECT count(*) FROM mock_inbox").fetchone()[0], 1)
-            self.assertEqual(report(db)[0]["state"], "Delivered")
+            self.assertEqual(db.execute("SELECT count(*) FROM receiver").fetchone()[0], 1)
+            self.assertEqual(report(db)[0]["state"], "Acknowledged")
 
     def test_http(self):
-        stage(self.db, DOC)
+        stage(self.db, "X", [RAW])
         with ThreadingHTTPServer(("127.0.0.1",0), handler(self.path)) as server:
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             base = f"http://127.0.0.1:{server.server_port}"
             try:
                 with urlopen(base+"/api/invoices",timeout=3) as response:
-                    self.assertEqual(json.load(response)[0]["number"], "INV-21")
+                    body = response.read()
+                    self.assertEqual(json.loads(body)[0]["doc"]["number"], "AP-101")
+                    self.assertNotIn(b"original", body)
                 with self.assertRaises(HTTPError) as error:
                     urlopen(base+"/data/demo.sqlite",timeout=3)
                 self.assertEqual(error.exception.code, 404)

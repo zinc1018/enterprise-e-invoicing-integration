@@ -1,0 +1,83 @@
+[
+  {
+    "source": "FR-101",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-101.xml"
+    ]
+  },
+  {
+    "source": "FR-102",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-102.xml"
+    ]
+  },
+  {
+    "source": "FR-103",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-103.xml"
+    ]
+  },
+  {
+    "source": "FR-104",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-104.xml"
+    ]
+  },
+  {
+    "source": "FR-105",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-105.xml"
+    ]
+  },
+  {
+    "source": "FR-106",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-106.xml"
+    ]
+  },
+  {
+    "source": "FR-107",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-107.xml"
+    ]
+  },
+  {
+    "source": "FR-108",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-108.xml"
+    ]
+  },
+  {
+    "source": "FR-109",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-101.xml",
+      "AP-102.xml"
+    ]
+  },
+  {
+    "source": "FR-110",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-101.xml"
+    ]
+  }
+]

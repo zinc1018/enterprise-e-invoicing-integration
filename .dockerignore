@@ -5,3 +5,6 @@
 !index.html
 !samples/
 !samples/*.xml
+
+!adapter.py
+!samples/*.json
