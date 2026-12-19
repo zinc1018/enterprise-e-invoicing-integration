@@ -15,6 +15,7 @@ with sync_playwright() as pw:
     page.locator("#records button").filter(has_text="FR-102").click()
     assert "Receipt variance" in page.inner_text("article")
     assert page.inner_text("#checks").count("PASS") == 4
+    assert page.locator("article table").nth(1).locator("td").all_inner_texts() == ["1","5","3","10.00"]
     page.click("#lang")
     assert "Écart de réception" in page.inner_text("article")
     page.locator("#records button").filter(has_text="FR-103").click()

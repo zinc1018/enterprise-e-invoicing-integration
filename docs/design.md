@@ -1,44 +1,65 @@
-# Design and failure recovery
+# Inbound integration and control map
 
-## Control boundary
+## Operating model
 
-This project models one supplier, one line and one purchase order per invoice. The local file reader stands in for a document service. The invoice, order snapshot and decision live in SQLite. The ERP adapter writes a message to another table in the same file. The receiver commits separately so the exercise can reproduce the gap between a successful write and a missing acknowledgement.
+The French entity receives structured documents. Local AP resolves missing evidence, supplier mappings and receipt discrepancies. Group finance consumes a consistent record for each transfer. Headquarters location does not change the invoice currency. This example neither converts amounts nor infers tax treatment from geography.
 
-| Boundary | Contract | Failure behaviour |
+## Control map
+
+| Business concern | Implementation and evidence | Boundary |
 |---|---|---|
-| File → parser | Up to 64 KiB of UTF-8 XML using the exact sample fields, namespaces and attributes | Reject the input list before staging if a document cannot be parsed |
-| Parser → staging | Supplier ID and invoice number identify a record. Monetary values use integer EUR cents. | Same normalized values produce a replay. Changed values produce a conflict event and exit code 2. |
-| Staging → queue | Exact quantity, price, net and gross checks, one successful allocation per order | Review items are excluded from dispatch |
-| Queue → mock ERP | A stable supplier/invoice key and normalized JSON | A retry reuses the inbox row. Inconsistent receiver content stops dispatch. |
-| Database → browser | Read-only GET requests to /api/invoices and /health | A database failure returns 503. The dashboard clears stale amounts. |
+| Document release | [Manifest adapter](../adapter.py) checks source ID, version, release flag and attachment count. | A fixture represents the document service. No live credentials or endpoints. |
+| Source integrity | Receipt and original bytes commit together. SHA-256 fingerprints distinguish exact retries from changed content. | The workbench exposes hashes, never the source bytes. |
+| Structured extraction | [XML adapter](../invoice.py) stores a canonical header with repeating lines, adjustment records and VAT groups. | Selected UBL vocabulary only. Unsupported document shapes require a separate mapping. |
+| Supplier identity | A synthetic local identifier resolves to a group vendor code. | An unmapped supplier stays held. No live registry lookup. |
+| Financial evidence | Independently evaluate lines, net, VAT groups and gross. | PASS, FAIL and MISSING remain separate. Missing values cannot satisfy a control. |
+| Purchase controls | Compare vendor, PO, currency, line set, unit price, ordered units and received units. Store the order evidence used for the decision. | Single full allocation per PO. Non-PO items and credits go to review. |
+| Business duplicate | Supplier, document type, number and issue date form a second identity across source versions and systems. | A changed amount on the same business key still needs review. |
+| ERP handoff | An eligible record and its [target projection](../ledger.py) enter the database in one transaction. | The mock receiver commits separately. It supplies an acknowledgement identifier only. |
+| Workbench | [Browser](../index.html) switches English/French labels without changing the selected source. | No manual approval or posting operation. |
+| Corporate reporting | [T-SQL projection](../sql/review.sql) reads an API snapshot, returns header and line sets and groups acknowledgements by currency. | Optional design example. The runnable store is SQLite. |
 
-Each invoice and its first event commit together. The import command validates all files first, then commits per invoice. A database error can therefore leave a partially processed batch. Replaying the same files preserves existing decisions. SQLite serializes writers with BEGIN IMMEDIATE. A partial unique index enforces one allocated invoice per order. A review item can share the order but cannot consume it.
+## Storage and recovery
 
-The event table stores a UTC time, action and key. It is editable by a database administrator. A conflict does not retain the rejected payload or revoke the original decision. Real workflows would need source retention, conflict resolution and an approval policy.
+The stable source reference combines the document ID and version. The receipt digest includes the release flag and ordered file hashes. Unchanged input records a replay. Changed input records a source conflict and suspends any pending transfer. A prior acknowledgement is retained. The conflicting bytes are not substituted for the original. A release change requires a new version. Review holds are terminal in this exercise.
 
-## Recovery drill
+The file adapter accepts one to 100 envelopes. Each can name up to four local XML files of at most 64 KiB each. Invalid manifest data and unreadable files stop the command. Earlier envelopes stay committed. Unsupported XML becomes a hold. SQLite serializes writes. A concurrent receiver commit cannot be undone by changing the local status. Investigate acknowledgement gaps against the receiver before a manual correction.
 
-Use Python 3.12 from the repository root with a fresh drill database. Each command runs in a separate process.
+## Financial example
+
+AP-101 contains two lines. All monetary values in the API use integer minor units. Rates use basis points. The demo rounds VAT once per group to the nearest cent, half up.
+
+| Group | Lines | Change | Taxable | VAT |
+|---|---:|---:|---:|---:|
+| 20% | €100 | €10 charge | €110 | €22 |
+| 10% | €80 | €5 allowance | €75 | €7.50 |
+
+Net is €185. Gross is €214.50. Moving one cent between the VAT groups would leave the total unchanged. The [group-level test](../tests/test_lab.py) verifies this still fails. These are sample calculation rules. Production tax validation would require a separately governed profile.
+
+## Retry an acknowledgement
+
+Run from the root using a fresh database name. The first dispatch deliberately exits with an error after the mock receiver commits one message.
 
 ```sh
-python3 app.py --db data/drill.sqlite import samples/INV-21.xml
+python3 app.py --db data/drill.sqlite import samples/intake.json
 python3 app.py --db data/drill.sqlite dispatch --lose-ack
 ```
 
-The second command intentionally exits with an error after the receiver commits. The invoice remains queued. Retry and inspect the inbox count.
+Retry the pending batch twice, then replay the source manifest.
 
 ```sh
 python3 app.py --db data/drill.sqlite dispatch
 python3 app.py --db data/drill.sqlite dispatch
-python3 app.py --db data/drill.sqlite import samples/INV-21.xml
+python3 app.py --db data/drill.sqlite import samples/intake.json
 python3 app.py --db data/drill.sqlite serve --port 8091
 ```
 
-Both delivery attempts should show one inbox row. Import should report Replay. Open [the drill dashboard](http://127.0.0.1:8091) and inspect the event sequence. The mock receiver supports unique keys. A real integration would require a comparable receiver contract or a reconciliation lookup before retry.
+Both successful dispatch commands report two receiver records. All ten documents report Replay. Inspect [the drill](http://127.0.0.1:8091) for the lost acknowledgement and subsequent receipt on AP-101. The mock receiver accepts a repeated key only when the payload matches. A real ERP would need an equivalent contract or a reconciliation lookup.
 
-## Known limits
+## SQL Server reporting contract
 
-- The XML examples use a deliberately incomplete UBL vocabulary. They omit mandatory fields for full invoice exchange. The program performs no XSD, Schematron, tax-rate, signature or jurisdictional validation.
-- Order and receipt fixtures live in ledger.py. Unit prices exclude tax. The only supported unit is EA. Discounts, charges, partial invoicing, credits and multiple currencies are outside scope.
-- The UI displays recorded outcomes. It cannot correct, approve, pay or post invoices. The service has no login or TLS and is for loopback use with synthetic records only.
-- The local inbox shares a failure domain with staging. A real deployment would need separate infrastructure, authorization, backups, monitoring, retention policies and load testing.
+Deploy the optional procedure in a disposable SQL Server database with OPENJSON support. Bind the JSON returned by GET /api/invoices as the single Unicode parameter. On a clean seed, expect ten header rows, ten line rows including the duplicate candidate, and separate acknowledged amounts of EUR 214.50 and CAD 120.00. The raw queue is a document log, so summing its gross column would double count some invoices.
+
+## Deployment limits
+
+The sample supports two-decimal EUR, CAD and USD amounts, whole units and simple document adjustments. No FX translation, line-level allowances, partial allocations, external document rendering, outbound issuance or live posting is implemented. The receiver and staging share a database. The audit history is mutable. A real rollout requires independent storage, user access controls, protected retention, secure transport, monitoring and validation against an approved exchange profile.

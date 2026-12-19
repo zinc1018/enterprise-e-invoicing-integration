@@ -80,6 +80,8 @@ class Lab(unittest.TestCase):
         self.assertEqual(stage(self.db, "X", [RAW]), "Replay")
         self.assertEqual(stage(self.db, "X", [RAW+b" "]), "Source conflict")
         self.assertEqual(self.db.execute("SELECT original FROM artifact").fetchone()[0], RAW)
+        dispatch(self.db)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM receiver").fetchone()[0], 0)
         self.assertEqual(stage(self.db, "Y", [RAW]), "Held")
 
     def test_release(self):

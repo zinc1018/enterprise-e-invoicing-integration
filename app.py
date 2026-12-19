@@ -17,7 +17,7 @@ BASE = Path(__file__).resolve().parent
 def report(db):
     rows = []
     for r in db.execute("""SELECT * FROM receipt LEFT JOIN canonical USING(ref)
-                           ORDER BY ref"""):
+                           LEFT JOIN order_evidence USING(ref) ORDER BY ref"""):
         ref = r["ref"]
         events = [dict(e) for e in db.execute(
             "SELECT action, recorded FROM timeline WHERE ref=? ORDER BY id", (ref,))]
@@ -26,6 +26,7 @@ def report(db):
         rows.append(dict(ref=ref, state=r["state"], reason=r["reason"],
                          doc=json.loads(r["document"] or "null"),
                          checks=json.loads(r["checks"] or "{}"), vendor=r["vendor"],
+                         order=json.loads(r["quantities"] or "{}"),
                          matching=r["matching"], artifacts=artifacts, events=events))
     return rows
 

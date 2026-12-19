@@ -29,6 +29,8 @@ def connect(path):
       ref TEXT PRIMARY KEY REFERENCES receipt, business_key TEXT, document TEXT, checks TEXT,
       vendor TEXT, matching TEXT);
     CREATE INDEX IF NOT EXISTS business_lookup ON canonical(business_key);
+    CREATE TABLE IF NOT EXISTS order_evidence(
+      ref TEXT PRIMARY KEY REFERENCES receipt, quantities TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS outbox(
       ref TEXT PRIMARY KEY REFERENCES receipt, business_key TEXT UNIQUE, po TEXT UNIQUE, message TEXT);
     CREATE TABLE IF NOT EXISTS receiver(
@@ -78,11 +80,14 @@ def match(doc, vendor):
 
 def stage(db, ref, files, eligible=True):
     hashes = [hashlib.sha256(raw).hexdigest() for raw in files]
-    fingerprint = hashlib.sha256("".join(hashes).encode()).hexdigest()
+    fingerprint = hashlib.sha256((str(eligible) + "".join(hashes)).encode()).hexdigest()
     with write(db):
         prior = db.execute("SELECT digest FROM receipt WHERE ref=?", (ref,)).fetchone()
         if prior:
             action = "Replay" if prior[0] == fingerprint else "Source conflict"
+            if action == "Source conflict":
+                db.execute("""UPDATE receipt SET state='Held',reason='Source conflict'
+                              WHERE ref=? AND state='Ready'""", (ref,))
             event(db, ref, action, fingerprint)
             return action
         db.execute("INSERT INTO receipt VALUES(?,?,?,?)", (ref, fingerprint, "Received", ""))
@@ -110,6 +115,9 @@ def stage(db, ref, files, eligible=True):
         result = match(doc, vendor)
         db.execute("INSERT INTO canonical VALUES(?,?,?,?,?,?)",
                    (ref, key, json.dumps(doc), json.dumps(checks), vendor, result))
+        order = ORDERS.get(doc["po"])
+        if order and order[:2] == (vendor, doc["currency"]):
+            db.execute("INSERT INTO order_evidence VALUES(?,?)", (ref, json.dumps(order[2])))
         event(db, ref, "Extracted")
         if prior:
             return finish("Held", "Possible duplicate")
@@ -136,6 +144,8 @@ def dispatch(db, lose_ack=False):
                               WHERE state='Ready' ORDER BY ref""").fetchall():
         ref, key = row["ref"], row["business_key"]
         with write(db):
+            if db.execute("SELECT state FROM receipt WHERE ref=?", (ref,)).fetchone()[0] != "Ready":
+                continue
             ack = "ACK-" + ref
             db.execute("INSERT INTO receiver VALUES(?,?,?) ON CONFLICT(business_key) DO NOTHING",
                        (key, row["message"], ack))

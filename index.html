@@ -79,6 +79,9 @@ function render(){
   add(a,'p',[d.issued,d.currency,d.supplier+' → '+(r.vendor||'?'),(fr?'BC ':'PO ')+(d.po||'—'),label(r.matching)].join('  ·  '));
   const box=add(a,'div');box.id='checks';for(const [k,v] of Object.entries(r.checks))add(box,'em',label(k)+'  '+label(v),v);
   if(d.lines.length)table(a,tr('Invoice lines','Lignes de facture'),['ID',tr('Units','Qté'),tr('Unit price','Prix unitaire'),label('VAT'),'Net'],d.lines.map(l=>[l.id,l.qty,money(l.unit),rate(l.rate),money(l.net)]));
+  if(r.matching!=='Matched'&&Object.keys(r.order).length){
+   table(a,tr('Purchase order evidence','Justificatif de commande'),['ID',tr('Ordered','Commandé'),tr('Received','Reçu'),tr('PO price','Prix BC')],Object.entries(r.order).map(([id,line])=>[id,line[0],line[1],money(line[2])]));
+  }
   if(d.adjustments.length)add(a,'p',d.adjustments.map(x=>label(x.kind)+' '+money(x.amount)+'  ('+rate(x.rate)+')').join('   ·   '));
   if(d.taxes.length)table(a,tr('VAT breakdown','Ventilation de TVA'),[tr('Rate','Taux'),tr('Taxable','Base'),label('VAT')],d.taxes.map(t=>[rate(t.rate),money(t.base),money(t.amount)]));
   table(a,tr('Declared totals','Totaux déclarés')+' · '+d.currency,['Net',label('VAT'),label('Gross'),tr('Difference','Écart')],[[d.net,d.tax,d.gross,d.gross-d.net-d.tax].map(money)]);
