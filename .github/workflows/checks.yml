@@ -16,5 +16,13 @@ jobs:
         run: |
           curl -fsS http://127.0.0.1:8090/ | grep 'Invoice controls'
           curl -fsS http://127.0.0.1:8090/api/invoices | python3 -c 'import json,sys; rows=json.load(sys.stdin); assert len(rows)==5 and sum(r["state"]=="Delivered" for r in rows)==2'
+      - run: python3 -m pip install playwright==1.51.0
+      - run: python3 tests/browser.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dashboard
+          path: dashboard.png
+          retention-days: 7
+          if-no-files-found: error
       - if: always()
         run: docker compose down
