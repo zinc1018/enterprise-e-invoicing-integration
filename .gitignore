@@ -1,0 +1,11 @@
+data/
+*.sqlite*
+*.db
+.env*
+*.pem
+*.key
+*.log
+__pycache__/
+.venv/
+.pytest_cache/
+.DS_Store
