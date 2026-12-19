@@ -69,6 +69,10 @@ function render(){
  }
  $('#filter').value=filter;
  const view=scope.filter(r=>filter==='All'||r.state===filter);
+ // Show one example per buyer country first, then the remaining records.
+ const first=new Set(),featured=new Set();
+ for(const r of view)if(!first.has(r.country)){first.add(r.country);featured.add(r)}
+ view.sort((a,b)=>Number(featured.has(b))-Number(featured.has(a)));
  if(!view.includes(selection))selection=view[0];
  for(const r of view){
   const btn=add($('#records'),'button'),top=add(btn,'div','','row');

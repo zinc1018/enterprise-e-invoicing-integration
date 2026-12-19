@@ -18,7 +18,7 @@ jobs:
           docker compose exec -T review python -c 'from pathlib import Path; import os; assert not Path("middleware").exists() and os.statvfs("data").f_flag & os.ST_RDONLY'
       - name: Check the dashboard and seeded records
         run: |
-          curl -fsS http://127.0.0.1:8090/ | grep 'AP exchange'
+          curl -fsS http://127.0.0.1:8090/ | grep 'European e-invoicing middleware'
           curl -fsS http://127.0.0.1:8090/api/invoices | python3 -c 'import json,sys; rows=json.load(sys.stdin); assert len(rows)==13 and sum(r["state"]=="Acknowledged" for r in rows)==2'
       - run: python3 -m pip install playwright==1.51.0
       - run: python3 tests/browser.py
