@@ -36,7 +36,7 @@ footer{padding-bottom:18px;font-size:13px}#error{color:#9e2929}.scroll{overflow:
 const $=s=>document.querySelector(s);
 let fr=false,rows=[],selection,filter='All',offline=false;
 const tr=(a,b)=>fr?b:a;
-const labels={'All':'Tous','Held':'En attente','Ready':'Prêt','Acknowledged':'Accusé reçu','Received':'Reçu','Extracted':'Extrait',
+const labels={'Receiver conflict':'Conflit de réception ERP','All':'Tous','Held':'En attente','Ready':'Prêt','Acknowledged':'Accusé reçu','Received':'Reçu','Extracted':'Extrait',
 'Receipt variance':'Écart de réception','Financial variance':'Écart financier','Unmapped supplier':'Fournisseur inconnu','Incomplete evidence':'Justificatifs incomplets','Non-PO review':'Sans commande','Ambiguous XML':'Plusieurs fichiers XML','Possible duplicate':'Doublon potentiel','Handoff prepared':'Transfert préparé','Credit review':'Avoir à vérifier','Order or supplier mismatch':'Commande ou fournisseur incorrect','Line set mismatch':'Lignes différentes','PO variance':'Écart de commande','PO already allocated':'Commande déjà affectée','Source not released':'Source non validée','Invalid XML profile':'XML non pris en charge','Missing XML':'XML manquant','Source conflict':'Conflit de source','Replay':'Rejeu','Acknowledgement lost':'Accusé perdu','Matched':'Rapproché','PASS':'OK','FAIL':'ÉCART','MISSING':'ABSENT','Lines':'Lignes','VAT':'TVA','Gross':'TTC','Allowance':'Remise','Charge':'Frais','CreditNote':'Avoir','Invoice':'Facture'};
 const label=s=>fr?(labels[s]||s):s;
 function add(el,tag,text='',cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;el.append(e);return e}

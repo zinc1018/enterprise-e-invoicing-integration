@@ -1,16 +1,14 @@
 """Portable document-management adapter. File resolution stays inside the package."""
 import json
 import re
-from invoice import LIMIT
-from ledger import stage
+from ..extraction import LIMIT
 
 
-def receive(db, manifest):
+def envelopes(manifest):
     root = manifest.resolve().parent
     records = json.loads(manifest.read_text(encoding="utf-8"))
     if not isinstance(records, list) or not 1 <= len(records) <= 100:
         raise ValueError("Expected 1–100 envelopes")
-    outcomes = []
     for item in records:
         if (not isinstance(item, dict) or set(item) != {"source","version","released","files"}
                 or not isinstance(item["source"], str)
@@ -32,5 +30,4 @@ def receive(db, manifest):
             if len(raw) > LIMIT:
                 raise ValueError("Attachment exceeds limit")
             files.append(raw)
-        outcomes.append((ref, stage(db, ref, files, item["released"])))
-    return outcomes
+        yield ref, files, item["released"]

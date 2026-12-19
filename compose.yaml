@@ -1,8 +1,21 @@
 services:
-  review:
-    build: .
-    ports: ["127.0.0.1:8090:8090"]
+  middleware:
+    build:
+      context: .
+      target: worker
     volumes: ["ledger:/app/data"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  review:
+    build:
+      context: .
+      target: dashboard
+    depends_on:
+      middleware:
+        condition: service_completed_successfully
+    ports: ["127.0.0.1:8090:8090"]
+    volumes: ["ledger:/app/data:ro"]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

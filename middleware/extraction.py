@@ -1,6 +1,7 @@
-"""Constrained XML adapter and independent accounting controls."""
+"""Constrained XML adapter."""
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from .canonical import Invoice
+from decimal import Decimal
 import re
 from xml.etree import ElementTree as ET
 
@@ -30,7 +31,7 @@ def only(node, *tags):
         raise ValueError("Unsupported element")
 
 
-def parse(raw):
+def parse(raw: bytes) -> Invoice:
     if len(raw) > LIMIT:
         raise ValueError("Oversize")
     xml = raw.decode("utf-8-sig")
@@ -94,34 +95,7 @@ def parse(raw):
     total = one(root, A+"LegalMonetaryTotal")
     only(total, B+"TaxExclusiveAmount", B+"TaxInclusiveAmount")
     order = value(root, A+"OrderReference/"+B+"ID") if root.findall(A+"OrderReference") else None
-    return dict(kind=kind, number=value(root, B+"ID"), issued=issued, supplier=supplier,
+    return Invoice(kind=kind, number=value(root, B+"ID"), issued=issued, supplier=supplier,
                 po=order, currency=currency, lines=lines, adjustments=adjustments, taxes=taxes,
                 net=cents(total, "TaxExclusiveAmount"), tax=cents(tax, "TaxAmount"),
                 gross=cents(total, "TaxInclusiveAmount"))
-
-
-def reconcile(doc):
-    checks = {}
-    bases = {}
-    for line in doc["lines"]:
-        bases[line["rate"]] = bases.get(line["rate"], 0) + line["net"]
-    for adj in doc["adjustments"]:
-        sign = 1 if adj["kind"] == "Charge" else -1
-        bases[adj["rate"]] = bases.get(adj["rate"], 0) + sign * adj["amount"]
-
-    def result(available, match):
-        return ("PASS" if match else "FAIL") if available else "MISSING"
-
-    checks["Lines"] = result(doc["lines"], all(
-        x["net"] == x["qty"] * x["unit"] for x in doc["lines"]))
-    checks["Net"] = result(doc["lines"], sum(bases.values()) == doc["net"])
-    groups = doc["taxes"]
-    valid = len(groups) == len(bases) and {g["rate"] for g in groups} == set(bases)
-    for group in groups:
-        expected = (Decimal(group["base"] * group["rate"]) / 10000).quantize(
-            Decimal("1"), rounding=ROUND_HALF_UP)
-        valid &= group["base"] == bases.get(group["rate"]) and group["amount"] == expected
-    checks["VAT"] = result(groups and doc["lines"], valid and
-                           sum(g["amount"] for g in groups) == doc["tax"])
-    checks["Gross"] = result(True, doc["net"] + doc["tax"] == doc["gross"])
-    return checks

@@ -12,6 +12,10 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -v
       - run: docker compose up --build --wait --wait-timeout 90
+      - name: Verify worker replay and dashboard isolation
+        run: |
+          docker compose run --rm --no-deps middleware dispatch | grep 'inbox: 2'
+          docker compose exec -T review python -c 'from pathlib import Path; import os; assert not Path("middleware").exists() and os.statvfs("data").f_flag & os.ST_RDONLY'
       - name: Check the dashboard and seeded records
         run: |
           curl -fsS http://127.0.0.1:8090/ | grep 'AP exchange'

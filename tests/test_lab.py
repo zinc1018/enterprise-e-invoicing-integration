@@ -8,11 +8,13 @@ import unittest
 from urllib.request import urlopen
 from urllib.error import HTTPError
 
-from app import BASE, ThreadingHTTPServer, handler, report
-from invoice import parse, reconcile
-from adapter import receive
-from ledger import connect, dispatch, stage
+from workbench.server import ThreadingHTTPServer, handler, report
+from middleware.extraction import parse
+from middleware.reconciliation import reconcile
+from middleware.orchestration import receive, dispatch, stage
+from middleware.persistence import connect
 
+BASE = Path(__file__).resolve().parents[1]
 SAMPLES = BASE / "samples"
 RAW = (SAMPLES / "AP-101.xml").read_bytes()
 
