@@ -10,7 +10,9 @@ def envelopes(manifest):
     if not isinstance(records, list) or not 1 <= len(records) <= 100:
         raise ValueError("Expected 1–100 envelopes")
     for item in records:
-        if (not isinstance(item, dict) or set(item) != {"source","version","released","files"}
+        if (not isinstance(item, dict) or set(item) != {"source","version","released","files","country"}
+                or not isinstance(item["country"], str)
+                or not re.fullmatch("[A-Z]{2}", item["country"])
                 or not isinstance(item["source"], str)
                 or not re.fullmatch("[A-Z0-9-]{1,32}", item["source"])
                 or type(item["version"]) is not int or not 1 <= item["version"] <= 99999
@@ -30,4 +32,4 @@ def envelopes(manifest):
             if len(raw) > LIMIT:
                 raise ValueError("Attachment exceeds limit")
             files.append(raw)
-        yield ref, files, item["released"]
+        yield ref, files, item["released"], item["country"]

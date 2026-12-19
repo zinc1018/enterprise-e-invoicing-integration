@@ -11,6 +11,9 @@ def connect(path):
     db = sqlite3.connect(path, isolation_level=None, timeout=5)
     db.row_factory = sqlite3.Row
     try:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(receipt)")}
+        if columns and not {"country", "profile"} <= columns:
+            raise ValueError("Legacy store preserved. Use a fresh database for country profiles.")
         db.executescript(SCHEMA.read_text(encoding="utf-8"))
     except Exception:
         db.close()

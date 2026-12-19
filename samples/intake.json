@@ -1,5 +1,6 @@
 [
   {
+    "country": "FR",
     "source": "FR-101",
     "version": 1,
     "released": true,
@@ -8,6 +9,7 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-102",
     "version": 1,
     "released": true,
@@ -16,6 +18,7 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-103",
     "version": 1,
     "released": true,
@@ -24,6 +27,7 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-104",
     "version": 1,
     "released": true,
@@ -32,6 +36,7 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-105",
     "version": 1,
     "released": true,
@@ -40,6 +45,7 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-106",
     "version": 1,
     "released": true,
@@ -48,6 +54,7 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-107",
     "version": 1,
     "released": true,
@@ -56,6 +63,7 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-108",
     "version": 1,
     "released": true,
@@ -64,6 +72,7 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-109",
     "version": 1,
     "released": true,
@@ -73,11 +82,39 @@
     ]
   },
   {
+    "country": "FR",
     "source": "FR-110",
     "version": 1,
     "released": true,
     "files": [
       "AP-101.xml"
+    ]
+  },
+  {
+    "country": "DE",
+    "source": "DE-201",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-201.xml"
+    ]
+  },
+  {
+    "country": "NL",
+    "source": "NL-202",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-202.xml"
+    ]
+  },
+  {
+    "country": "BE",
+    "source": "BE-203",
+    "version": 1,
+    "released": true,
+    "files": [
+      "AP-203.xml"
     ]
   }
 ]

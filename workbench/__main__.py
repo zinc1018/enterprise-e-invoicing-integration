@@ -6,7 +6,7 @@ from .server import serve
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=Path("data/control-v2.sqlite"))
+    parser.add_argument("--db", type=Path, default=Path("data/control-v3.sqlite"))
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args(argv)

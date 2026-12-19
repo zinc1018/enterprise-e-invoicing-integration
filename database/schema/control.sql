@@ -1,6 +1,7 @@
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS receipt(
-  ref TEXT PRIMARY KEY, digest TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL);
+  ref TEXT PRIMARY KEY, digest TEXT NOT NULL, country TEXT NOT NULL,
+  profile TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS artifact(
   ref TEXT REFERENCES receipt, seq INTEGER, sha TEXT, original BLOB, PRIMARY KEY(ref,seq));
 CREATE TABLE IF NOT EXISTS canonical(

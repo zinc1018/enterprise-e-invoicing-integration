@@ -10,6 +10,8 @@ BEGIN
 
     DECLARE @work TABLE (
         SourceRef nvarchar(48) PRIMARY KEY,
+        BuyerCountry char(2) NOT NULL,
+        ProfileRevision nvarchar(48) NOT NULL,
         Stage nvarchar(24) NOT NULL,
         Reason nvarchar(100),
         InvoiceNumber nvarchar(32),
@@ -23,7 +25,7 @@ BEGIN
     );
 
     INSERT @work
-    SELECT SourceRef, Stage, Reason, InvoiceNumber, IssueDate, Supplier, Vendor,
+    SELECT SourceRef, BuyerCountry, ProfileRevision, Stage, Reason, InvoiceNumber, IssueDate, Supplier, Vendor,
            Currency, GrossMinor,
            CASE
              WHEN InvoiceNumber IS NULL THEN 'UNPARSED'
@@ -33,7 +35,8 @@ BEGIN
              ELSE 'INCOMPLETE'
            END, CanonicalLines
     FROM OPENJSON(@batch) WITH (
-        SourceRef nvarchar(48) '$.ref', Stage nvarchar(24) '$.state',
+        SourceRef nvarchar(48) '$.ref', BuyerCountry char(2) '$.country',
+        ProfileRevision nvarchar(48) '$.profile', Stage nvarchar(24) '$.state',
         Reason nvarchar(100) '$.reason', InvoiceNumber nvarchar(32) '$.doc.number',
         IssueDate date '$.doc.issued', Supplier nvarchar(32) '$.doc.supplier',
         Vendor nvarchar(32) '$.vendor', Currency char(3) '$.doc.currency',
@@ -42,7 +45,7 @@ BEGIN
         GrossCheck varchar(10) '$.checks.Gross', CanonicalLines nvarchar(max) '$.doc.lines' AS JSON
     );
 
-    SELECT SourceRef, InvoiceNumber, IssueDate, Supplier, Vendor, Currency, GrossMinor,
+    SELECT SourceRef, BuyerCountry, ProfileRevision, InvoiceNumber, IssueDate, Supplier, Vendor, Currency, GrossMinor,
            FinancialCheck, Stage, Reason FROM @work ORDER BY SourceRef;
 
     SELECT w.SourceRef, l.LineRef, l.Units, l.PriceMinor, l.NetMinor, l.VatBasisPoints
@@ -52,9 +55,9 @@ BEGIN
     ) AS l ORDER BY w.SourceRef, l.LineRef;
 
     -- Aggregate only confirmed deliveries. Held duplicate candidates never inflate totals.
-    SELECT Currency, COUNT(*) AS AcknowledgedDocuments,
+    SELECT BuyerCountry, Currency, COUNT(*) AS AcknowledgedDocuments,
            CONVERT(decimal(24,2), SUM(CONVERT(decimal(24,0), GrossMinor)) / 100.0) AS AcknowledgedGross
     FROM @work WHERE Stage='Acknowledged' AND FinancialCheck='PASS'
-    GROUP BY Currency ORDER BY Currency;
+    GROUP BY BuyerCountry, Currency ORDER BY BuyerCountry, Currency;
 END;
 GO

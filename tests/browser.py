@@ -7,11 +7,22 @@ with sync_playwright() as pw:
     page.set_default_timeout(6000)
     page.goto("http://127.0.0.1:8090/")
     page.wait_for_selector("#records button")
-    assert page.locator("#records button").count() == 10
+    assert page.locator("#records button").count() == 13
     assert "214.50" in page.inner_text("article")
     page.screenshot(path="dashboard.png", full_page=True)
+    for country in ("DE", "NL", "BE"):
+        page.select_option("#country", country)
+        assert page.locator("#records button").count() == 1
+        assert country+"-preview-v1" in page.inner_text("article")
+        assert "Preview only" in page.inner_text("article")
+        assert page.locator(".tile b").last.inner_text() == "0"
+    page.click("#lang")
+    assert "Belgique" in page.inner_text("article")
+    assert page.input_value("#country") == "BE"
+    page.click("#lang")
+    page.select_option("#country", "All")
     page.select_option("#filter","Held")
-    assert page.locator("#records button").count() == 8
+    assert page.locator("#records button").count() == 11
     page.locator("#records button").filter(has_text="FR-102").click()
     assert "Receipt variance" in page.inner_text("article")
     assert page.inner_text("#checks").count("PASS") == 4

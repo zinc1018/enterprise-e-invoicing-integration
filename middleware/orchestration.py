@@ -8,19 +8,21 @@ from .exceptions import AcknowledgementLost, ReceiverConflict
 from .extraction import parse
 from .ingestion import capture
 from .persistence import event, finish, save_document, write
+from .profiles import profile_for, routing_hold
 from .reconciliation import reconcile
 from .validation import hold_reason, match
 
 
 def receive(db, manifest):
-    return [(ref, stage(db, ref, files, released))
-            for ref, files, released in envelopes(manifest)]
+    return [(ref, stage(db, ref, files, released, country=country))
+            for ref, files, released, country in envelopes(manifest)]
 
 
-def stage(db, ref, files, eligible=True):
+def stage(db, ref, files, eligible=True, *, country):
     """Commit original bytes, decision and any outbox message together."""
     with write(db):
-        outcome = capture(db, ref, files, eligible)
+        revision = profile_for(country).revision
+        outcome = capture(db, ref, files, eligible, country, revision)
         if outcome:
             return outcome
         if not eligible:
@@ -39,10 +41,10 @@ def stage(db, ref, files, eligible=True):
         checks = reconcile(doc)
         result = match(doc, vendor)
         save_document(db, ref, key, doc, checks, vendor, result, ORDERS.get(doc["po"]))
-        reason = hold_reason(duplicate, vendor, checks, result, allocated)
+        reason = hold_reason(duplicate, vendor, checks, result, allocated) or routing_hold(country, revision)
         if reason:
             return finish(db, ref, "Held", reason)
-        message = erp.project(doc, vendor)
+        message = erp.project(doc, vendor, country, revision)
         db.execute("INSERT INTO outbox VALUES(?,?,?,?)", (ref, key, doc["po"], json.dumps(message)))
         return finish(db, ref, "Ready", "Handoff prepared")
 
@@ -55,6 +57,11 @@ def dispatch(db, lose_ack=False):
         ref = row["ref"]
         with write(db):
             if db.execute("SELECT state FROM receipt WHERE ref=?", (ref,)).fetchone()[0] != "Ready":
+                continue
+            route = db.execute("SELECT country, profile FROM receipt WHERE ref=?", (ref,)).fetchone()
+            reason = routing_hold(route["country"], route["profile"])
+            if reason:
+                finish(db, ref, "Held", reason)
                 continue
             try:
                 ack = erp.deliver(db, ref, row["business_key"], row["message"])

@@ -7,7 +7,7 @@ import sys
 from .orchestration import dispatch, receive
 from .persistence import connect
 
-DEFAULT = Path("data/control-v2.sqlite")
+DEFAULT = Path("data/control-v3.sqlite")
 SAMPLE = Path(__file__).resolve().parents[1] / "samples/intake.json"
 
 

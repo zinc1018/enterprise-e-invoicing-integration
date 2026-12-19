@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AP exchange | France</title>
+<title>European e-invoicing middleware</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#192841;background:#f2f5fb;font:14px/1.5 system-ui;font-variant-numeric:tabular-nums}
 header{background:#122443;color:white}header>div,main{max-width:1390px;margin:auto;padding:16px 3%}
@@ -27,16 +27,18 @@ code{overflow-wrap:anywhere;display:block;font-size:12px;margin:5px 0}
 footer{padding-bottom:18px;font-size:13px}#error{color:#9e2929}.scroll{overflow:auto}
 @media(max-width:850px){.grid,#metrics{grid-template-columns:1fr}#metrics{grid-template-columns:1fr 1fr;gap:6px}.tile{padding:8px;font-size:12px}.tile b{font-size:17px}#records{max-height:220px}article{padding:12px}h1{font-size:22px}header b{font-size:13px}}
 </style>
-<header><div><nav><b><strong>FR</strong> AP EXCHANGE</b><div><span id="demo"></span> &nbsp; <button id="lang">FR</button></div></nav></div></header>
-<main><nav><div><h1></h1><p id="subtitle"></p></div><button id="reload"></button></nav>
+<header><div><nav><b><strong>EU</strong> AP EXCHANGE</b><div><span id="demo"></span> &nbsp; <button id="lang">FR</button></div></nav></div></header>
+<main><nav><div><h1></h1><p id="subtitle"></p></div><div class="row"><select id="country" aria-label="Buyer country"></select><button id="reload"></button></div></nav>
 <div id="error" role="status"></div><div id="metrics"></div>
 <div class="grid"><section><h2 id="queue"></h2><select id="filter" aria-label="Status"></select><div id="records"></div></section>
 <article aria-live="polite"></article></div><footer></footer></main>
 <script>
 const $=s=>document.querySelector(s);
-let fr=false,rows=[],selection,filter='All',offline=false;
+let fr=false,rows=[],selection,filter='All',country='All',offline=false;
 const tr=(a,b)=>fr?b:a;
-const labels={'Receiver conflict':'Conflit de réception ERP','All':'Tous','Held':'En attente','Ready':'Prêt','Acknowledged':'Accusé reçu','Received':'Reçu','Extracted':'Extrait',
+const names={FR:['France','France'],DE:['Germany','Allemagne'],NL:['Netherlands','Pays-Bas'],BE:['Belgium','Belgique']};
+const region=c=>names[c]?tr(...names[c]):c;
+const labels={'Preview only':'Aperçu uniquement','Profile changed':'Profil modifié','Unsupported country':'Pays non pris en charge','Receiver conflict':'Conflit de réception ERP','All':'Tous','Held':'En attente','Ready':'Prêt','Acknowledged':'Accusé reçu','Received':'Reçu','Extracted':'Extrait',
 'Receipt variance':'Écart de réception','Financial variance':'Écart financier','Unmapped supplier':'Fournisseur inconnu','Incomplete evidence':'Justificatifs incomplets','Non-PO review':'Sans commande','Ambiguous XML':'Plusieurs fichiers XML','Possible duplicate':'Doublon potentiel','Handoff prepared':'Transfert préparé','Credit review':'Avoir à vérifier','Order or supplier mismatch':'Commande ou fournisseur incorrect','Line set mismatch':'Lignes différentes','PO variance':'Écart de commande','PO already allocated':'Commande déjà affectée','Source not released':'Source non validée','Invalid XML profile':'XML non pris en charge','Missing XML':'XML manquant','Source conflict':'Conflit de source','Replay':'Rejeu','Acknowledgement lost':'Accusé perdu','Matched':'Rapproché','PASS':'OK','FAIL':'ÉCART','MISSING':'ABSENT','Lines':'Lignes','VAT':'TVA','Gross':'TTC','Allowance':'Remise','Charge':'Frais','CreditNote':'Avoir','Invoice':'Facture'};
 const label=s=>fr?(labels[s]||s):s;
 function add(el,tag,text='',cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;el.append(e);return e}
@@ -48,24 +50,30 @@ function render(){
  document.documentElement.lang=fr?'fr':'en';
  $('#demo').textContent=tr('Synthetic data','Données fictives');$('#lang').textContent=tr('FR','EN');
  $('h1').textContent=tr('Inbound document review','Contrôle des documents entrants');
- $('#subtitle').textContent=tr('France · Accounts payable → Corporate ERP','France · Comptabilité fournisseurs → ERP groupe');
+ $('#subtitle').textContent=tr('European accounts payable → Corporate ERP','Comptabilité fournisseurs en Europe → ERP groupe');
  $('#reload').textContent=tr('Refresh','Actualiser');$('#queue').textContent=tr('Source documents','Documents source');
  $('footer').textContent=tr('Read only · Mock acknowledgements provide no proof of posting or payment.','Lecture seule · Un accusé simulé ne prouve ni comptabilisation ni paiement.');
- for(const s of ['#records','article','#metrics','#filter'])$(s).replaceChildren();
+ for(const s of ['#records','article','#metrics','#filter','#country'])$(s).replaceChildren();
  $('#error').textContent=offline?tr('Data unavailable','Données indisponibles'):'';
- $('#filter').disabled=offline;if(offline)return;
+ $('#filter').disabled=$('#country').disabled=offline;if(offline)return;
+ const countries=[...new Set(rows.map(r=>r.country))].sort();
+ if(!countries.includes(country))country='All';
+ add($('#country'),'option',tr('All buyer countries','Tous les pays acheteurs')).value='All';
+ for(const c of countries)add($('#country'),'option',region(c)+' · '+c).value=c;
+ $('#country').value=country;
+ const scope=rows.filter(r=>country==='All'||r.country===country);
  for(const state of ['All','Held','Ready','Acknowledged']){
   add($('#filter'),'option',label(state)).value=state;
   const tile=add($('#metrics'),'div',state==='All'?tr('Received','Reçus'):label(state),'tile');
-  add(tile,'b',rows.filter(r=>state==='All'||r.state===state).length);
+  add(tile,'b',scope.filter(r=>state==='All'||r.state===state).length);
  }
  $('#filter').value=filter;
- const view=rows.filter(r=>filter==='All'||r.state===filter);
+ const view=scope.filter(r=>filter==='All'||r.state===filter);
  if(!view.includes(selection))selection=view[0];
  for(const r of view){
   const btn=add($('#records'),'button'),top=add(btn,'div','','row');
   add(top,'b',r.doc?.number||r.ref);add(top,'em',label(r.state),r.state);
-  add(btn,'small',r.ref+' · '+label(r.reason));
+  add(btn,'small',region(r.country)+' · '+r.ref+' · '+label(r.reason));
   btn.setAttribute('aria-pressed',String(selection===r));
   btn.onclick=()=>{selection=r;render();$('#records [aria-pressed=true]').focus();if(innerWidth<=850)$('article').scrollIntoView()};
  }
@@ -73,6 +81,7 @@ function render(){
  if(!r){add(a,'p',tr('No documents in this view','Aucun document'));return}
  const d=r.doc,top=add(a,'div','','row');
  add(top,'h2',d?label(d.kind)+' '+d.number:r.ref);add(top,'em',label(r.reason),r.state);
+ add(a,'p',tr('Buyer country','Pays acheteur')+' · '+region(r.country)+'   /   '+r.profile);
  if(d){
   const money=n=>(n/100).toLocaleString(fr?'fr-FR':'en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
   const rate=n=>money(n)+'%';
@@ -98,5 +107,6 @@ async function load(){
  rows=await response.json();selection=rows.find(x=>x.ref===selection?.ref);offline=false}
  catch{offline=true;rows=[]}finally{$('#reload').disabled=false;render()}
 }
+$('#country').onchange=e=>{country=e.target.value;filter='All';render()};
 $('#lang').onclick=()=>{fr=!fr;render()};$('#reload').onclick=load;$('#filter').onchange=e=>{filter=e.target.value;render()};load();
 </script></html>

@@ -12,13 +12,13 @@ BASE = Path(__file__).resolve().parent
 def report(db):
     rows = []
     for r in db.execute("""SELECT * FROM receipt LEFT JOIN canonical USING(ref)
-                           LEFT JOIN order_evidence USING(ref) ORDER BY ref"""):
+                           LEFT JOIN order_evidence USING(ref) ORDER BY receipt.rowid"""):
         ref = r["ref"]
         events = [dict(e) for e in db.execute(
             "SELECT action, recorded FROM timeline WHERE ref=? ORDER BY id", (ref,))]
         artifacts = [a[0] for a in db.execute(
             "SELECT sha FROM artifact WHERE ref=? ORDER BY seq", (ref,))]
-        rows.append(dict(ref=ref, state=r["state"], reason=r["reason"],
+        rows.append(dict(ref=ref, country=r["country"], profile=r["profile"], state=r["state"], reason=r["reason"],
                          doc=json.loads(r["document"] or "null"),
                          checks=json.loads(r["checks"] or "{}"), vendor=r["vendor"],
                          order=json.loads(r["quantities"] or "{}"),

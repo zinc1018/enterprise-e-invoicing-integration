@@ -15,7 +15,7 @@ The worker processes a finite batch. An operator or scheduler starts each run. N
 
 ## Operating commands
 
-Run these commands from the repository root. The default database is `data/control-v2.sqlite`. Supply `--db PATH` before the subcommand for a different file.
+Run these commands from the repository root. The default database is `data/control-v3.sqlite`. Supply `--db PATH` before the subcommand for a different file.
 
 - `python3 -m middleware import samples/intake.json` evaluates each document independently. Holds are business outcomes. A source conflict returns exit code 2 after processing the manifest.
 - `python3 -m middleware dispatch` sends only Ready messages. A receiver conflict records a hold and allows the next message to proceed. Investigate holds in the workbench even after a successful batch command.

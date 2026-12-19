@@ -3,8 +3,9 @@ from ..canonical import Invoice, business_key
 from ..exceptions import ReceiverConflict
 
 
-def project(doc: Invoice, vendor: str) -> dict:
-    return dict(key=business_key(doc), vendor=vendor, reference=doc["number"], order=doc["po"],
+def project(doc: Invoice, vendor: str, country: str, revision: str) -> dict:
+    return dict(buyerCountry=country, profile=revision, key=business_key(doc),
+                vendor=vendor, reference=doc["number"], order=doc["po"],
                 date=doc["issued"], currency=doc["currency"], amountMinor=doc["gross"],
                 netMinor=doc["net"], vatMinor=doc["tax"], lines=doc["lines"],
                 adjustments=doc["adjustments"], vatGroups=doc["taxes"])

@@ -28,7 +28,7 @@ class MiddlewareTests(unittest.TestCase):
             worker = ["-m", "middleware"]
             self.assertEqual(run(worker, "import", str(MANIFEST)).count("Ready"), 2)
             self.assertIn("inbox: 2", run(["app.py"], "dispatch"))
-            self.assertEqual(run(["app.py"], "import", str(MANIFEST)).count("Replay"), 10)
+            self.assertEqual(run(["app.py"], "import", str(MANIFEST)).count("Replay"), 13)
             self.assertIn("inbox: 2", run(worker, "dispatch"))
             self.assertIn("preserved", run(worker, "seed"))
 
@@ -36,7 +36,7 @@ class MiddlewareTests(unittest.TestCase):
         with closing(connect(":memory:")) as db:
             with patch("middleware.adapters.erp.project", side_effect=RuntimeError("mapping")):
                 with self.assertRaises(RuntimeError):
-                    stage(db, "ROLLBACK", [(ROOT / "samples/AP-101.xml").read_bytes()])
+                    stage(db, "ROLLBACK", [(ROOT / "samples/AP-101.xml").read_bytes()], country="FR")
             for table in ("receipt","artifact","canonical","timeline","outbox","order_evidence"):
                 self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 

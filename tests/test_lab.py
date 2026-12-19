@@ -30,11 +30,11 @@ class Lab(unittest.TestCase):
     def test_seed(self):
         receive(self.db, SAMPLES/"intake.json")
         rows = report(self.db)
-        self.assertEqual(len(rows), 10)
+        self.assertEqual(len(rows), 13)
         self.assertEqual([x["reason"] for x in rows], [
             "Handoff prepared", "Receipt variance", "Financial variance", "Handoff prepared",
             "Unmapped supplier", "Incomplete evidence", "Incomplete evidence", "Non-PO review",
-            "Ambiguous XML", "Possible duplicate"])
+            "Ambiguous XML", "Possible duplicate"] + ["Preview only"] * 3)
         self.assertEqual(set(rows[1]["checks"].values()), {"PASS"})
         self.assertEqual(rows[2]["checks"]["Gross"], "FAIL")
         self.assertEqual(rows[5]["checks"]["Lines"], "MISSING")
@@ -67,7 +67,7 @@ class Lab(unittest.TestCase):
                     RAW.replace(b"<cbc:ID>", b"<cbc:ID>X</cbc:ID><cbc:ID>", 1)]:
             with self.assertRaises(ValueError):
                 parse(raw)
-        self.assertEqual(stage(self.db,"bad",[b"invalid"]), "Held")
+        self.assertEqual(stage(self.db,"bad",[b"invalid"], country="FR"), "Held")
 
     def test_manifest_boundary(self):
         fixture = json.loads((SAMPLES/"intake.json").read_text())[0]
@@ -78,33 +78,33 @@ class Lab(unittest.TestCase):
             receive(self.db, manifest)
 
     def test_replay_conflict(self):
-        self.assertEqual(stage(self.db, "X", [RAW]), "Ready")
-        self.assertEqual(stage(self.db, "X", [RAW]), "Replay")
-        self.assertEqual(stage(self.db, "X", [RAW+b" "]), "Source conflict")
+        self.assertEqual(stage(self.db, "X", [RAW], country="FR"), "Ready")
+        self.assertEqual(stage(self.db, "X", [RAW], country="FR"), "Replay")
+        self.assertEqual(stage(self.db, "X", [RAW+b" "], country="FR"), "Source conflict")
         self.assertEqual(self.db.execute("SELECT original FROM artifact").fetchone()[0], RAW)
         dispatch(self.db)
         self.assertEqual(self.db.execute("SELECT count(*) FROM receiver").fetchone()[0], 0)
-        self.assertEqual(stage(self.db, "Y", [RAW]), "Held")
+        self.assertEqual(stage(self.db, "Y", [RAW], country="FR"), "Held")
 
     def test_release(self):
-        self.assertEqual(stage(self.db,"a",[RAW],False), "Held")
-        self.assertEqual(stage(self.db,"b",[]), "Held")
+        self.assertEqual(stage(self.db,"a",[RAW],False, country="FR"), "Held")
+        self.assertEqual(stage(self.db,"b",[], country="FR"), "Held")
         self.assertFalse(self.db.execute("SELECT * FROM outbox").fetchall())
 
     def test_concurrent_replays(self):
         def run(_):
             with closing(connect(self.path)) as db:
-                return stage(db, "X", [RAW])
+                return stage(db, "X", [RAW], country="FR")
         with ThreadPoolExecutor(4) as pool:
             self.assertCountEqual(pool.map(run, range(4)), ["Ready"]+["Replay"]*3)
 
     def test_po_reuse(self):
-        stage(self.db, "X", [RAW])
-        self.assertEqual(stage(self.db, "Y", [RAW.replace(b"AP-101",b"AP-199")]), "Held")
+        stage(self.db, "X", [RAW], country="FR")
+        self.assertEqual(stage(self.db, "Y", [RAW.replace(b"AP-101",b"AP-199")], country="FR"), "Held")
         self.assertEqual(report(self.db)[1]["reason"], "PO already allocated")
 
     def test_lost_ack_and_restart(self):
-        stage(self.db, "X", [RAW])
+        stage(self.db, "X", [RAW], country="FR")
         with self.assertRaises(TimeoutError):
             dispatch(self.db, True)
         self.assertEqual(report(self.db)[0]["state"], "Ready")
@@ -116,7 +116,7 @@ class Lab(unittest.TestCase):
             self.assertEqual(report(db)[0]["state"], "Acknowledged")
 
     def test_http(self):
-        stage(self.db, "X", [RAW])
+        stage(self.db, "X", [RAW], country="FR")
         with ThreadingHTTPServer(("127.0.0.1",0), handler(self.path)) as server:
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
