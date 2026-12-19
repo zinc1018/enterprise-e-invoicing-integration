@@ -2,9 +2,19 @@
 
 Une équipe française contrôle les factures avant transmission à l’ERP du groupe. Le siège peut consulter les mêmes pièces en anglais. La langue d’affichage ne modifie ni les données ni la devise.
 
+## Traitement par le middleware
+
+Le [module Python](../middleware/orchestration.py) conserve les fichiers XML, contrôle les montants et prépare les messages à transmettre. Les documents bloqués restent consultables. La commande de transfert peut être relancée indépendamment du poste de contrôle.
+
+```sh
+python3 -m middleware --db data/fr.sqlite import samples/intake.json
+python3 -m middleware --db data/fr.sqlite dispatch
+python3 -m workbench --db data/fr.sqlite
+```
+
 ## Parcours de démonstration
 
-1. Lancez `python3 app.py serve --seed`, ouvrez [le poste de contrôle](http://127.0.0.1:8090) et sélectionnez **FR**.
+1. Ouvrez [le poste de contrôle](http://127.0.0.1:8090) et sélectionnez **FR**.
 2. Sur AP-101, vérifiez les deux lignes, les frais de 10 € et la remise de 5 €. Les bases de TVA sont de 110 € et 75 €. Le montant TTC atteint 214,50 €.
 3. Filtrez sur **En attente**. Pour AP-102, le contrôle financier est concluant. La réception reste partielle. Aucun transfert ne doit partir.
 4. Sur AP-103, repérez l’écart d’un centime. Sur AP-106, les lignes de l’avoir sont absentes. Une donnée absente ne vaut pas zéro.

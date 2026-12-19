@@ -8,16 +8,16 @@ The French entity receives structured documents. Local AP resolves missing evide
 
 | Business concern | Implementation and evidence | Boundary |
 |---|---|---|
-| Document release | [Manifest adapter](../adapter.py) checks source ID, version, release flag and attachment count. | A fixture represents the document service. No live credentials or endpoints. |
+| Document release | [Manifest adapter](../middleware/adapters/documents.py) checks source ID, version, release flag and attachment count. | A fixture represents the document service. No live credentials or endpoints. |
 | Source integrity | Receipt and original bytes commit together. SHA-256 fingerprints distinguish exact retries from changed content. | The workbench exposes hashes, never the source bytes. |
-| Structured extraction | [XML adapter](../invoice.py) stores a canonical header with repeating lines, adjustment records and VAT groups. | Selected UBL vocabulary only. Unsupported document shapes require a separate mapping. |
+| Structured extraction | [XML adapter](../middleware/extraction.py) stores a canonical header with repeating lines, adjustment records and VAT groups. | Selected UBL vocabulary only. Unsupported document shapes require a separate mapping. |
 | Supplier identity | A synthetic local identifier resolves to a group vendor code. | An unmapped supplier stays held. No live registry lookup. |
 | Financial evidence | Independently evaluate lines, net, VAT groups and gross. | PASS, FAIL and MISSING remain separate. Missing values cannot satisfy a control. |
 | Purchase controls | Compare vendor, PO, currency, line set, unit price, ordered units and received units. Store the order evidence used for the decision. | Single full allocation per PO. Non-PO items and credits go to review. |
 | Business duplicate | Supplier, document type, number and issue date form a second identity across source versions and systems. | A changed amount on the same business key still needs review. |
-| ERP handoff | An eligible record and its [target projection](../ledger.py) enter the database in one transaction. | The mock receiver commits separately. It supplies an acknowledgement identifier only. |
-| Workbench | [Browser](../index.html) switches English/French labels without changing the selected source. | No manual approval or posting operation. |
-| Corporate reporting | [T-SQL projection](../sql/review.sql) reads an API snapshot, returns header and line sets and groups acknowledgements by currency. | Optional design example. The runnable store is SQLite. |
+| ERP handoff | An eligible record and its [target projection](../middleware/adapters/erp.py) enter the database in one transaction. | The mock receiver commits separately. It supplies an acknowledgement identifier only. |
+| Workbench | [Browser](../workbench/index.html) switches English/French labels without changing the selected source. | No manual approval or posting operation. |
+| Corporate reporting | [T-SQL projection](../database/stored_procedures/review.sql) reads an API snapshot, returns header and line sets and groups acknowledgements by currency. | Optional design example. The runnable store is SQLite. |
 
 ## Storage and recovery
 
@@ -41,17 +41,17 @@ Net is €185. Gross is €214.50. Moving one cent between the VAT groups would 
 Run from the root using a fresh database name. The first dispatch deliberately exits with an error after the mock receiver commits one message.
 
 ```sh
-python3 app.py --db data/drill.sqlite import samples/intake.json
-python3 app.py --db data/drill.sqlite dispatch --lose-ack
+python3 -m middleware --db data/drill.sqlite import samples/intake.json
+python3 -m middleware --db data/drill.sqlite dispatch --lose-ack
 ```
 
 Retry the pending batch twice, then replay the source manifest.
 
 ```sh
-python3 app.py --db data/drill.sqlite dispatch
-python3 app.py --db data/drill.sqlite dispatch
-python3 app.py --db data/drill.sqlite import samples/intake.json
-python3 app.py --db data/drill.sqlite serve --port 8091
+python3 -m middleware --db data/drill.sqlite dispatch
+python3 -m middleware --db data/drill.sqlite dispatch
+python3 -m middleware --db data/drill.sqlite import samples/intake.json
+python3 -m workbench --db data/drill.sqlite --port 8091
 ```
 
 Both successful dispatch commands report two receiver records. All ten documents report Replay. Inspect [the drill](http://127.0.0.1:8091) for the lost acknowledgement and subsequent receipt on AP-101. The mock receiver accepts a repeated key only when the payload matches. A real ERP would need an equivalent contract or a reconciliation lookup.
